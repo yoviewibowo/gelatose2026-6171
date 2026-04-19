@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>GELATO SE2026</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+:root {
+  --mint: #A8E6CF;
+  --pink: #FF8B94;
+  --lavender: #B8B8FF;
+}
+
+body {
+  margin: 0;
+  font-family: 'Segoe UI', sans-serif;
+  background: linear-gradient(135deg, #fdfbfb, #ebedee);
+}
+
+.header {
+  background: linear-gradient(135deg, var(--mint), var(--lavender));
+  padding: 20px;
+  text-align: center;
+  color: white;
+  font-weight: bold;
+  border-radius: 0 0 20px 20px;
+}
+
+.container { padding: 15px; }
+
+.card {
+  background: white;
+  padding: 15px;
+  border-radius: 15px;
+  margin-bottom: 15px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+}
+
+/* INPUT */
+input, select {
+  width: 100%;
+  padding: 10px;
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+}
+
+/* BUTTON */
+button {
+  width: 100%;
+  padding: 12px;
+  margin-top: 10px;
+  border-radius: 12px;
+  border: none;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  background: linear-gradient(135deg, var(--mint), var(--pink));
+  color: white;
+}
+
+/* HOVER EFFECT 😏 */
+button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 15px rgba(0,0,0,0.1);
+  filter: brightness(1.05);
+}
+
+/* CLICK EFFECT */
+button:active {
+  transform: scale(0.97);
+}
+
+/* LOADING */
+.loading {
+  background: #ccc !important;
+  cursor: not-allowed;
+}
+
+/* STATUS */
+.status {
+  padding: 12px;
+  border-radius: 10px;
+  margin-top: 10px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.valid { background: #d4f8e8; color: #1b7f5c; }
+.invalid { background: #ffe0e0; color: #b00020; }
+
+#map {
+  height: 320px;
+  border-radius: 15px;
+}
+
+img {
+  width: 100%;
+  border-radius: 10px;
+  margin-top: 10px;
+}
+
+.footer {
+  text-align: center;
+  font-size: 12px;
+  color: #999;
+}
+</style>
+</head>
+
+<body>
+
+<div class="header">
+🍧 GELATO SE2026  
+<br><small>Geo-Location Tracking & Observation</small>
+</div>
+
+<div class="container">
+
+<div class="card">
+<input type="text" id="petugas" placeholder="Masukkan ID Petugas (P001)">
+<button id="btnLoad" onclick="loadAssignment()">🔄 Load Wilayah</button>
+
+<select id="sls"></select>
+</div>
+
+<div class="card">
+<button onclick="ambilLokasi()">📡 Ambil Lokasi</button>
+<p id="lokasi">Belum ambil lokasi</p>
+
+<input type="file" id="foto" accept="image/*">
+
+<button id="btnCheckin" onclick="checkin()">✅ Check-in</button>
+
+<div id="statusBox"></div>
+</div>
+
+<div class="card">
+<div id="map"></div>
+</div>
+
+<img id="preview">
+
+<div class="footer">BPS Kota Pontianak • GELATO SE2026</div>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+
+<script>
+
+// ================= CONFIG =================
+const URL_API = "https://script.google.com/macros/s/AKfycbw94jgxzfwM15dVDY5s7_riGW6whV6EsCDo3oK4v7k4Ig2EGC0YHloZrAIu5M5fvOaNJw/exec";
+const GEOJSON_URL = "https://raw.githubusercontent.com/yoviewibowo/klepon6171/main/final_subsls_6171_2025-1.geojson";
+
+// ================= MAP =================
+let map = L.map('map').setView([-0.03,109.34],13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+let geojsonData, currentLayer, userLat, userLon;
+
+// ================= LOAD GEOJSON =================
+async function loadGeoJSON(){
+  let res = await fetch(GEOJSON_URL);
+  geojsonData = await res.json();
+}
+
+// ================= LOAD ASSIGNMENT =================
+async function loadAssignment(){
+
+  let btn = document.getElementById("btnLoad");
+  btn.classList.add("loading");
+  btn.innerText = "Loading...";
+
+  let petugas = document.getElementById("petugas").value;
+
+  try {
+    let res = await fetch(`${URL_API}?action=assignment&petugas=${petugas}`);
+    let data = await res.json();
+
+    console.log(data);
+
+    let select = document.getElementById("sls");
+    select.innerHTML = "";
+
+    if(data.length === 0){
+      alert("Tidak ada wilayah 😢");
+    }
+
+    data.forEach(id=>{
+      let opt = document.createElement("option");
+      opt.value = id;
+      opt.text = id;
+      select.appendChild(opt);
+    });
+
+    tampilkanPolygon();
+
+  } catch(err){
+    alert("Gagal load wilayah 😭");
+    console.error(err);
+  }
+
+  btn.classList.remove("loading");
+  btn.innerText = "🔄 Load Wilayah";
+}
+
+// ================= POLYGON =================
+function tampilkanPolygon(){
+
+  let sls = document.getElementById("sls").value;
+
+  if (!geojsonData) return;
+
+  if (currentLayer) map.removeLayer(currentLayer);
+
+  let filtered = geojsonData.features.filter(f => 
+    String(f.properties.idsls).trim() === String(sls).trim()
+  );
+
+  console.log("SLS dipilih:", sls);
+  console.log("Filtered:", filtered);
+
+  if (filtered.length === 0) {
+    alert("Polygon tidak ditemukan 😢");
+    return;
+  }
+
+  currentLayer = L.geoJSON(filtered, {
+    style:{ color:"#6c5ce7", fillOpacity:0.2 }
+  }).addTo(map);
+
+  map.fitBounds(currentLayer.getBounds());
+}
+
+document.getElementById("sls").addEventListener("change", tampilkanPolygon);
+
+// ================= GPS =================
+function ambilLokasi(){
+  navigator.geolocation.getCurrentPosition(pos=>{
+    userLat = pos.coords.latitude;
+    userLon = pos.coords.longitude;
+
+    document.getElementById("lokasi").innerText =
+      `Lat: ${userLat}, Lon: ${userLon}`;
+
+    L.marker([userLat,userLon]).addTo(map);
+  });
+}
+
+// ================= VALIDASI =================
+function cekDalamPolygon(lat,lon,polygon){
+  return turf.booleanPointInPolygon(turf.point([lon,lat]),polygon);
+}
+
+// ================= CHECKIN =================
+async function checkin(){
+
+  let btn = document.getElementById("btnCheckin");
+  btn.classList.add("loading");
+  btn.innerText = "Mengirim...";
+
+  let sls = document.getElementById("sls").value;
+
+  let polygon = geojsonData.features.find(f=>f.properties.id_sls == sls);
+
+  let valid = cekDalamPolygon(userLat,userLon,polygon);
+
+  let box = document.getElementById("statusBox");
+  box.className = "status " + (valid ? "valid":"invalid");
+  box.innerHTML = valid ? "✅ VALID" : "❌ DI LUAR WILAYAH";
+
+  let file = document.getElementById("foto").files[0];
+
+  if(file){
+    let reader = new FileReader();
+    reader.onload = async e=>{
+      document.getElementById("preview").src = e.target.result;
+
+      let base64 = e.target.result.split(",")[1];
+      await kirimData(base64,valid);
+    };
+    reader.readAsDataURL(file);
+  } else {
+    await kirimData("",valid);
+  }
+
+  btn.classList.remove("loading");
+  btn.innerText = "✅ Check-in";
+}
+
+// ================= KIRIM =================
+async function kirimData(base64,valid){
+
+  let data = {
+    petugas: document.getElementById("petugas").value,
+    sls: document.getElementById("sls").value,
+    lat: userLat,
+    lon: userLon,
+    waktu: new Date().toISOString(),
+    valid: valid,
+    foto: base64
+  };
+
+  await fetch(URL_API,{
+    method:"POST",
+    body:JSON.stringify(data)
+  });
+
+  alert("🍨 Data berhasil dikirim!");
+}
+
+// ================= INIT =================
+loadGeoJSON();
+
+</script>
+
+</body>
+</html>
